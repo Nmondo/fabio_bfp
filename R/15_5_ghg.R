@@ -366,7 +366,7 @@ energy_emissions_FAO <- energy_emissions_FAO[sector != "Forestry"]
 
 # From the resulting adjusted FAO totals, this step performs a Value-Added allocation of emissions to items
 # This encodes the assumption that high value-added items will be associated with higher fuel use
-# Since only ISIC-A (primary production) value added accounts are used, this ensures only primary production receives on-farm energy use (might include some non-primary FABIO products such as Butter and Wool, as their raw variants are directly attributed to farms in ISIC-A)
+# Since only the value added of ISIC-A (primary production) items is used, this ensures only primary production receives on-farm energy use (V also carries the ISIC-C manufacturing value added of processed products such as oils, sugar and meat, which must not receive any)
 
 # get value added matrices
 # The VA accounts moved out of E_bamboo.rds into their own file upstream: v2's
@@ -396,8 +396,8 @@ E_bamboo <- E_bamboo |> select(year, id, starts_with("VA_"))
 # Guard the upstream contract: this block reads a file from the shared v2 tree
 # that is regenerated independently, so a renamed or dropped account should fail
 # here rather than 15 lines down inside a data.table j-expression.
-stopifnot(all(c("VA_capital_isic_a_exiobase", "VA_wages_isic_a_exiobase",
-                "VA_capital_isic_a_gloria",   "VA_wages_isic_a_gloria")
+stopifnot(all(c("VA_capital_exiobase", "VA_wages_exiobase",
+                "VA_capital_gloria",   "VA_wages_gloria")
               %in% names(E_bamboo)))
 
 # split regions and items from matrix colnames (turned rownames due to transpose in E_bamboo creation)
@@ -411,25 +411,25 @@ E_bamboo <- merge(E_bamboo, items_cbs, by = "comm_code")
 E_bamboo <- merge(E_bamboo, regions, by.x = "region", by.y = "iso3c")
 E_bamboo$area_code <- E_bamboo$code
 
-# calculate Value Added figures for ISIC A sector, omitting tls (tax less subsidy), as only positive value added elements are considered for the split
+# calculate Value Added figures for ISIC A items (0 for all others), omitting tls (tax less subsidy), as only positive value added elements are considered for the split
 E_bamboo[, `:=`(
-  VA_base_isic_a_exiobase = VA_capital_isic_a_exiobase + VA_wages_isic_a_exiobase,
-  VA_base_isic_a_gloria   = VA_capital_isic_a_gloria   + VA_wages_isic_a_gloria
+  VA_base_exiobase = fifelse(ISIC %in% "A", VA_capital_exiobase + VA_wages_exiobase, 0),
+  VA_base_gloria   = fifelse(ISIC %in% "A", VA_capital_gloria   + VA_wages_gloria,   0)
 )]
 
 # negative VA values can arise in the source data. For the purposes of the share split, they can be excluded => capital-negative sectors get treated as if 0 VA applies.
-E_bamboo[VA_base_isic_a_exiobase < 0 | VA_base_isic_a_gloria < 0,
+E_bamboo[VA_base_exiobase < 0 | VA_base_gloria < 0,
          .N, by = year]
-E_bamboo[VA_base_isic_a_exiobase < 0, VA_base_isic_a_exiobase := 0]
-E_bamboo[VA_base_isic_a_gloria < 0, VA_base_isic_a_gloria := 0]
+E_bamboo[VA_base_exiobase < 0, VA_base_exiobase := 0]
+E_bamboo[VA_base_gloria < 0, VA_base_gloria := 0]
 
 # generate emissions table for on-farm energy use, where each FAO total is split of to the items with the established weights
 onfarm_energy_emissions <- merge(energy_emissions_FAO, E_bamboo, by = c("area_code", "year"), all = T)
 
 # calculate Value Added share of the group (Livestock, Crop, Fish) for a region/year total
 onfarm_energy_emissions[, `:=`(
-  share_exiobase = VA_base_isic_a_exiobase / sum(VA_base_isic_a_exiobase, na.rm = TRUE),
-  share_gloria   = VA_base_isic_a_gloria   / sum(VA_base_isic_a_gloria,   na.rm = TRUE)
+  share_exiobase = VA_base_exiobase / sum(VA_base_exiobase, na.rm = TRUE),
+  share_gloria   = VA_base_gloria   / sum(VA_base_gloria,   na.rm = TRUE)
 ), by = c("area_code", "year")]
 
 # Exiobase share is used as the basis for calculation as the shares are more stable than gloria

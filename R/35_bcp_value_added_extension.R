@@ -10,8 +10,7 @@
 # value_added_{wages,capital,tls}_{gloria,exiobase}, columns = target_order (same
 # grid/order as E, X, L), zero-filled where uncovered.  Each row = per-
 # (iso3c,comm_code,year) VA:
-#   (A) FABIO commodities  -> v2 V.rds VA strands (VA_{wages,capital,tls}_isic_{a,c}_<base>),
-#                             ISIC-A or ISIC-C per commodity
+#   (A) FABIO commodities  -> v2 V.rds VA strands (VA_{wages,capital,tls}_<base>)
 #   (B) bio-based commodities -> bcp_value_added_combined_<base>.rds
 # The total rows equal the sum of their three components per cell.
 #
@@ -77,39 +76,25 @@ VA_COMPONENTS <- c("wages", "capital", "tls")
 # Build the total + three component VA rows for one base.
 #   base         "gloria" / "exiobase"
 #   va_v2        v2 value-added block (V.rds): year-keyed VA-strand x N matrices
-#                (v123 comm_code columns), rows VA_{wages,capital,tls}_isic_{a,c}_<base>
+#                (v123 comm_code columns), rows VA_{wages,capital,tls}_<base>
 #   combined_dt  bio-based combined table (iso3c, comm_code, year,
 #                value_added_usd + value_added_{wages,capital,tls}_usd)
-#   items_isic   named vector comm_code -> ISIC ("A"/"C"/NA), v123 convention
 #   target_order bcp column order (== E/X/L)
 #   year_names   years to emit (aligned, zero-filled)
 # Returns a year-keyed list of 4 x N matrices (rows: total, wages, capital, tls).
-build_va_extension <- function(base, va_v2, combined_dt, items_isic,
+build_va_extension <- function(base, va_v2, combined_dt,
                                target_order, year_names) {
   
   rowtypes <- c("total", VA_COMPONENTS)
   row_nm   <- c(total = paste0("value_added_", base),
                 setNames(sprintf("value_added_%s_%s", VA_COMPONENTS, base), VA_COMPONENTS))
-  a_rows   <- sprintf("VA_%s_isic_a_%s", VA_COMPONENTS, base)
-  c_rows   <- sprintf("VA_%s_isic_c_%s", VA_COMPONENTS, base)
+  v2_rows  <- sprintf("VA_%s_%s", VA_COMPONENTS, base)
   
-  # (A) FABIO commodities: per-component A/C-column selection (no strand-sum),
-  # total = sum of the three, on v123 columns.
+  # (A) FABIO commodities: the three v2 strands, total = their sum, on v123 columns.
   yrs_a <- intersect(year_names, names(va_v2))
   va_v123 <- lapply(yrs_a, function(yr) {
-    m <- va_v2[[yr]]
-    stopifnot(all(c(a_rows, c_rows) %in% rownames(m)))
-    comm <- sub("^[^_]+_", "", colnames(m))
-    isic <- items_isic[match(comm, names(items_isic))]
-    is_a <- isic %in% "A"; is_c <- isic %in% "C"
-    sel_comp <- function(comp) {
-      s <- numeric(ncol(m))
-      s[is_a] <- m[sprintf("VA_%s_isic_a_%s", comp, base), ][is_a]
-      s[is_c] <- m[sprintf("VA_%s_isic_c_%s", comp, base), ][is_c]
-      s
-    }
-    w <- sel_comp("wages"); cap <- sel_comp("capital"); tl <- sel_comp("tls")
-    mat <- rbind(w + cap + tl, w, cap, tl)
+    m   <- va_v2[[yr]][v2_rows, , drop = FALSE]
+    mat <- rbind(colSums(m), m)
     dimnames(mat) <- list(row_nm[rowtypes], colnames(m))
     mat
   })
@@ -176,13 +161,11 @@ io_labels_bcp <- fread(file.path(output_dir_bcp, "io_labels.csv"))
 
 remap_v123   <- build_remap(items_v123, items_bcp)
 target_order <- paste0(io_labels_bcp$iso3c, "_", io_labels_bcp$comm_code)
-items_isic   <- setNames(items_v123$ISIC, items_v123$comm_code)   # comm_code -> ISIC
 
 va_v2       <- readRDS(paste0(output_dir, "V.rds"))               # v2 value-added strands
-need_rows   <- sprintf("VA_%s_isic_%s_%s",
-                       rep(VA_COMPONENTS, times = 4),
-                       rep(rep(c("a", "c"), each = 3), times = 2),
-                       rep(c("gloria", "exiobase"), each = 6))
+need_rows   <- sprintf("VA_%s_%s",
+                       rep(VA_COMPONENTS, times = 2),
+                       rep(c("gloria", "exiobase"), each = 3))
 miss_rows   <- setdiff(need_rows, rownames(va_v2[[1]]))
 if (length(miss_rows))
   stop("v2 V.rds is missing strand row(s): ", paste(miss_rows, collapse = ", "),
@@ -200,7 +183,7 @@ row_order <- c(paste0("value_added_", bases),
                  sprintf("value_added_%s_%s", VA_COMPONENTS, b))))
 
 V_by_base <- lapply(bases, function(b)
-  build_va_extension(b, va_v2, read_combined_va(b), items_isic, target_order, va_years))
+  build_va_extension(b, va_v2, read_combined_va(b), target_order, va_years))
 names(V_by_base) <- bases
 
 V_bcp <- lapply(va_years, function(yr) {
